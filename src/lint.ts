@@ -60,6 +60,23 @@ export function estimateTokens(text: string): number {
   return Math.max(Math.round(words * 1.33), Math.round(text.length / 3.8));
 }
 
+function extractMarkdownLinks(line: string): string[] {
+  const out: string[] = [];
+  for (const m of line.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)/g)) {
+    const rawTarget = m[1].trim().split(/\s+/)[0]?.replace(/^<|>$/g, '') ?? '';
+    const target = rawTarget.split('#')[0].split('?')[0];
+    if (
+      !target ||
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target) ||
+      target.startsWith('#')
+    ) {
+      continue;
+    }
+    out.push(target);
+  }
+  return out;
+}
+
 function extractBacktickPaths(line: string): string[] {
   const out: string[] = [];
   for (const m of line.matchAll(/`([^`\n]+)`/g)) {
@@ -177,11 +194,14 @@ export function lintRuleContent(
       }
     }
 
-    // Stale file path verification against repoRoot
+    // Stale file path and relative markdown link verification against repoRoot
     if (options.repoRoot) {
-      for (const rel of extractBacktickPaths(line)) {
-        const candidate = path.resolve(options.repoRoot, rel);
-        if (!fs.existsSync(candidate) && !stalePaths.includes(rel)) {
+      const ruleDir = path.dirname(path.resolve(options.repoRoot, filePath));
+      const checkTarget = (rel: string, fromRuleDir: boolean) => {
+        const cleanRel = rel.startsWith('/') ? rel.slice(1) : rel;
+        const fromRoot = path.resolve(options.repoRoot!, cleanRel);
+        const fromDir = fromRuleDir && !rel.startsWith('/') ? path.resolve(ruleDir, rel) : fromRoot;
+        if (!fs.existsSync(fromRoot) && !fs.existsSync(fromDir) && !stalePaths.includes(rel)) {
           stalePaths.push(rel);
           findings.push({
             ruleId: 'stale-path-reference',
@@ -191,6 +211,13 @@ export function lintRuleContent(
             suggestion: 'Update or remove stale paths so agents do not waste tool calls looking for missing files.',
           });
         }
+      };
+
+      for (const rel of extractBacktickPaths(line)) {
+        checkTarget(rel, false);
+      }
+      for (const target of extractMarkdownLinks(line)) {
+        checkTarget(target, true);
       }
     }
   }

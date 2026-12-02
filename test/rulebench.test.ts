@@ -58,6 +58,25 @@ describe('rulebench hygiene linter', () => {
     assert.equal(report.findings.length, 0);
     assert.ok(renderLintMarkdown([report]).includes('RuleBench Hygiene Audit'));
   });
+
+  it('flags broken relative markdown links while ignoring valid links and external URLs', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rulebench-links-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'docs/GUIDE.md'), '# Guide\n');
+      const content = [
+        '# Rules',
+        'See [Valid](./docs/GUIDE.md#intro) and [External](https://example.com/missing.md).',
+        'See [Broken](./docs/MISSING.md) for details.',
+        'Run `pnpm test` before committing.',
+      ].join('\n');
+      const report = lintRuleContent(content, { filePath: 'CLAUDE.md', repoRoot: tmp });
+      assert.deepEqual(report.stalePaths, ['./docs/MISSING.md']);
+      assert.equal(report.findings.filter((f) => f.ruleId === 'stale-path-reference').length, 1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('rulebench isolated git worktree A/B runner & scorer', () => {
