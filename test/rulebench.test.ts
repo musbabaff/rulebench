@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { discoverRuleFiles, estimateTokens, lintRuleContent } from '../src/lint.js';
 import { renderComparisonMarkdown, renderLintMarkdown, renderScorecardSvg } from '../src/report.js';
-import { runBenchmark } from '../src/runner.js';
+import { parseTokenMetrics, runBenchmark } from '../src/runner.js';
 import { compareBenchmark } from '../src/scorer.js';
 import type { RuleBenchConfig, TrialResult } from '../src/types.js';
 
@@ -169,5 +169,19 @@ describe('rulebench isolated git worktree A/B runner & scorer', () => {
     const comp = compareBenchmark('Regression Check', { id: 'a', label: 'Base' }, { id: 'b', label: 'Bloated' }, trials);
     assert.equal(comp.verdict, 'REGRESSES — DROP');
     assert.ok(comp.ruleLiftScore < 0);
+  });
+});
+
+describe('CLI usage summaries', () => {
+  it('sums Codex turns without double-counting cached input', () => {
+    const turn = '{"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":4,"output_tokens":3}}';
+    assert.deepEqual(parseTokenMetrics([turn, turn].join('\n')), { tokens: 30, usd: 0 });
+  });
+  it('adds Gemini model totals from pretty-printed JSON', () => {
+    const models = { first: { tokens: { total: 17 } }, second: { tokens: { total: 5 } } };
+    assert.deepEqual(parseTokenMetrics(JSON.stringify({ stats: { models } }, null, 2)), { tokens: 22, usd: 0 });
+  });
+  it('reads Aider abbreviated counts and per-message cost', () => {
+    assert.deepEqual(parseTokenMetrics('Tokens: 1.2k sent, 35 received. Cost: $0.02 message, $0.04 session.'), { tokens: 1235, usd: 0.02 });
   });
 });

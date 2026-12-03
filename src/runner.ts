@@ -31,8 +31,43 @@ function execAsync(
   });
 }
 
-function parseTokenMetrics(stdout: string): { tokens: number; usd: number } {
+export function parseTokenMetrics(stdout: string): { tokens: number; usd: number } {
   // Attempt to parse Claude Code / Codex / custom JSON usage objects from stdout
+  // Gemini --output-format json can pretty-print a single multi-model summary.
+  try {
+    const models = JSON.parse(stdout)?.stats?.models;
+    if (models && typeof models === 'object') {
+      let tokens = 0;
+      for (const model of Object.values(models) as { tokens?: { total?: number } }[]) {
+        tokens += Number(model?.tokens?.total) || 0;
+      }
+      if (tokens > 0) return { tokens, usd: 0 };
+    }
+  } catch {
+    // Other CLIs interleave summaries with text or emit JSON lines.
+  }
+  let aiderTokens = 0;
+  let aiderCost = 0;
+  for (const match of stdout.matchAll(/^Tokens:\s*([\d,.]+k?) sent,\s*([\d,.]+k?) received\.?[^\n]*$/gim)) {
+    for (const count of match.slice(1, 3)) {
+      aiderTokens += Math.round(parseFloat(count.replace(/,/g, '')) * (/k$/i.test(count) ? 1000 : 1));
+    }
+    const cost = /Cost:\s*\$([\d.]+) message/i.exec(match[0]);
+    aiderCost += Number(cost?.[1] ?? 0);
+  }
+  if (aiderTokens > 0) return { tokens: aiderTokens, usd: aiderCost };
+  const turns = stdout.split(/\r?\n/).flatMap(line => {
+    try {
+      const event = JSON.parse(line);
+      return event?.type === 'turn.completed' && event.usage ? [event.usage] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (turns.length) {
+    const tokens = turns.reduce((sum, usage) => sum + Number(usage.input_tokens || 0) + Number(usage.output_tokens || 0), 0);
+    return { tokens, usd: 0 };
+  }
   const lines = stdout.trim().split(/\r?\n/).reverse();
   for (const line of lines) {
     const trimmed = line.trim();
